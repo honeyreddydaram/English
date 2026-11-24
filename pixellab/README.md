@@ -4,7 +4,7 @@
 
 PixelLab detects, localizes and measures the damage that common edits do to an image:
 dynamic-range clipping, edge haloing, structural detail loss, and resampling blur. It has
-an interactive Streamlit dashboard and a batch experiment pipeline (816 trials) that writes
+an interactive web dashboard and a batch experiment pipeline (816 trials) that writes
 every figure and table the paper needs.
 
 ---
@@ -24,20 +24,26 @@ pip install -r requirements.txt
 ## 2. Launch the dashboard
 
 ```bash
-streamlit run app.py
+python server.py
 ```
 
-It opens at http://localhost:8501. Pick a dataset image in the sidebar, or switch to
-**Upload** to use your own photo.
+Your browser opens at http://localhost:8000. If it doesn't, open that address yourself.
+Stop the server with Ctrl+C. Pick a dataset image at the top, or click **Upload photo** to
+use your own.
 
-| Tab | What it does |
-|-----|--------------|
-| 🎛️ **Editor & degradation maps** | Brightness/contrast (I′ = αI + β), unsharp masking (σ, k) and Gaussian blur, stacked live. Drag-to-compare before/after view, heatmaps (SSIM loss, gradient overshoot, halo intensity, clipping, gradient-energy decay), 10 metric cards, threshold warnings, live RGB and luma histograms, and PNG/JSON downloads. |
-| 📐 **Geometry & interpolation lab** | Affine 2×3 and homography 3×3 warps with the live matrix. Compares nearest, bilinear and bicubic on cycle drift MSE(I, T⁻¹(T(I))), PSNR, SSIM, edge attenuation, high-frequency loss and warp time, with error maps and a pixel-level zoom. |
-| 📈 **Live sensitivity sweep** | Runs the 6 experimental parameter steps of any operation on the current image and plots every measure. |
-| 📊 **Experiment results** | Shows the batch results: all figures, the summary tables and an interactive scatter explorer with Pearson r. |
-| 🏷️ **Label trials** | Mark trials as *acceptable* or *degraded* with one click. These visual labels drive the ROC/AUC analysis. |
-| 📘 **Methods** | All formulas. |
+The dashboard is a custom HTML/CSS/JavaScript page (`web/`) served by a small FastAPI
+server (`server.py`). Every number it shows comes from the same tested `pixellab_core`
+Python code that produces the paper's batch results. It needs no internet connection and
+has light and dark themes.
+
+| Page | What it does |
+|------|--------------|
+| **Editor** | Brightness/contrast (I′ = αI + β), unsharp masking (σ, k) and Gaussian blur, stacked live. Views: a drag-to-compare before/after slider, a heatmap overlay with an opacity control, and side by side. Five degradation maps (SSIM loss, gradient overshoot, halo intensity, clipping, detail loss) and nine metric cards that turn red past your thresholds τ. Also warnings, live RGB and brightness histograms with hover readout, presets, and downloads (edited image, heatmap overlay PNG, JSON report). You can type a slider value directly; double-click a slider to reset it. |
+| **Geometry** | Affine 2×3 or homography 3×3 warps with the live matrix (perspective terms highlighted). Compares nearest, bilinear and bicubic on cycle drift MSE(I, T⁻¹(T(I))), PSNR, SSIM, edge attenuation, high-frequency loss and warp time, with the best value highlighted. Shows error maps and four zoomed crops; click the original image to move the crop. |
+| **Sensitivity sweep** | Runs the 6 experimental steps of any operation on the current image, with a chart for each measure and CSV export. |
+| **Results** | The batch figures (click to enlarge), every summary table, and a scatter explorer of all trials with Pearson r. |
+| **Label trials** | One-click or keyboard (**A** acceptable, **D** degraded, **S** skip, **U** undo) visual labels for the ROC/AUC analysis. |
+| **Methods** | All formulas and references. |
 
 ## 3. Run the experiment (the 816 trials)
 
@@ -62,7 +68,8 @@ This runs `run_experiments.py`, which takes about 2 minutes:
 (2 warp models × 3 interpolations). It then runs `benchmark_latency.py`
 (720p and 1080p, full and half resolution) and `make_figures.py`.
 
-**Step 3. Label about 120 trials** in the app's **🏷️ Label trials** tab (about 15 minutes),
+**Step 3. Label about 120 trials** on the dashboard's **Label trials** page (about 10 minutes
+with the keyboard),
 then run `python scripts/make_figures.py` again. This adds the ROC curves, AUC and the
 best warning threshold τ.
 
@@ -106,10 +113,11 @@ It matches scikit-image to within 1e-6 (see the tests) and runs in about 11 ms a
 python -m pytest -q
 ```
 
-The 10 tests check that SSIM matches scikit-image, that an identity edit gives no
+The 18 tests check that SSIM matches scikit-image, that an identity edit gives no
 degradation, clipping accounting, that blur decay rises monotonically, that overshoot grows
 with strength, homography inversion, zero drift for an identity warp, interpolation
-ordering, and the experiment size.
+ordering and the experiment size. They also cover every web API endpoint, including that
+the dashboard's numbers equal the core library's, uploads, and error handling.
 
 ## 6. Optional: Jetson Nano latency
 
@@ -127,18 +135,22 @@ fig5 will then compare both devices.
 
 ```
 pixellab/
-├── app.py                    Streamlit dashboard
+├── server.py                 FastAPI server: JSON API over pixellab_core + serves the page
+├── web/                      dashboard front end (no build step, no external libraries)
+│   ├── index.html  styles.css
+│   └── js/  main · source · editor · geometry · sweep · results · label · charts · compare · util
 ├── pixellab_core/
 │   ├── ops.py                point ops, unsharp mask, blur, affine / homography warps
 │   ├── metrics.py            SSIM, overshoot, halo, clipping, gradient decay, Tenengrad, LapVar, cycle drift
-│   └── experiment.py         the 6 × 4 experimental design, dataset loading
+│   ├── experiment.py         the 6 × 4 experimental design, dataset loading
+│   └── viz.py                heatmap colouring, image encoding, histograms
 ├── scripts/
 │   ├── download_kodak.py
 │   ├── run_experiments.py
 │   ├── benchmark_latency.py
 │   ├── make_figures.py
 │   └── run_all.py
-├── tests/test_pixellab.py
+├── tests/                    test_pixellab.py (metrics) · test_server.py (API)
 ├── data/kodak/  data/edge_cases/
 └── results/
 ```

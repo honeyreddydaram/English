@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PixelLab</title>
+  <meta name="description" content="Interactive framework for quantifying photometric and geometric image degradation">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%236d5dfc'/><rect x='7' y='7' width='8' height='8' fill='white'/><rect x='17' y='7' width='8' height='8' fill='white' opacity='.6'/><rect x='7' y='17' width='8' height='8' fill='white' opacity='.6'/><rect x='17' y='17' width='8' height='8' fill='white' opacity='.3'/></svg>">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script>
+    try { const t = localStorage.getItem("pl-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#editor">
+    <span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    <span><b>PixelLab</b><small>Image degradation lab</small></span>
+  </a>
+  <nav class="nav" id="nav">
+    <a href="#editor" data-page="editor">Editor</a>
+    <a href="#geometry" data-page="geometry">Geometry</a>
+    <a href="#sweep" data-page="sweep">Sensitivity sweep</a>
+    <a href="#results" data-page="results">Results</a>
+    <a href="#label" data-page="label">Label trials</a>
+    <a href="#methods" data-page="methods">Methods</a>
+  </nav>
+  <div class="topbar-right">
+    <span class="status" id="server-status" title="Server connection"><i></i><span>connecting</span></span>
+    <button class="icon-btn" id="theme-toggle" title="Toggle light / dark theme" aria-label="Toggle theme"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
+  </div>
+</header>
+
+<!-- shared image source bar (Editor, Geometry, Sweep) -->
+<section class="sourcebar" id="sourcebar">
+  <div class="field grow">
+    <label for="image-select">Image</label>
+    <select id="image-select"></select>
+  </div>
+  <label class="btn ghost upload-btn" title="Upload your own photo">
+    <input type="file" id="upload" accept="image/*" hidden>
+    ⤒ Upload photo
+  </label>
+  <div class="field">
+    <label for="max-side">Working size</label>
+    <select id="max-side">
+      <option value="512">512 px</option>
+      <option value="768">768 px</option>
+      <option value="1024" selected>1024 px</option>
+      <option value="1280">1280 px</option>
+      <option value="1920">1920 px</option>
+    </select>
+  </div>
+  <label class="switch" title="Run the analysis on a 2× downsampled copy (clipping still measured at full resolution)">
+    <input type="checkbox" id="fast-mode"><span></span> Fast analysis
+  </label>
+  <span class="dim small" id="image-info"></span>
+</section>
+
+<main>
+  <!-- ======================= EDITOR ======================= -->
+  <section class="page" id="page-editor">
+    <aside class="panel controls">
+      <div class="panel-head">
+        <h2>Edit pipeline</h2>
+        <button class="btn ghost sm" id="reset-edit">↺ Reset</button>
+      </div>
+      <div class="presets">
+        <button class="chip" data-preset="overexpose">Overexpose</button>
+        <button class="chip" data-preset="crush">Crush shadows</button>
+        <button class="chip" data-preset="oversharpen">Oversharpen</button>
+        <button class="chip" data-preset="blur">Heavy blur</button>
+      </div>
+
+      <div class="group">
+        <h3><span class="num">1</span> Point transform <code>I′ = αI + β</code></h3>
+        <div class="slider" data-key="alpha" data-min="0.3" data-max="3" data-step="0.05" data-value="1" data-label="Contrast α"></div>
+        <div class="slider" data-key="beta" data-min="-120" data-max="120" data-step="1" data-value="0" data-label="Brightness β"></div>
+      </div>
+      <div class="group">
+        <h3><span class="num">2</span> Unsharp mask <code>I + k(I − G<sub>σ</sub>∗I)</code></h3>
+        <div class="slider" data-key="us_sigma" data-min="0" data-max="8" data-step="0.25" data-value="0" data-label="Radius σ"></div>
+        <div class="slider" data-key="us_k" data-min="0" data-max="5" data-step="0.1" data-value="1" data-label="Strength k"></div>
+      </div>
+      <div class="group">
+        <h3><span class="num">3</span> Gaussian smoothing</h3>
+        <div class="slider" data-key="blur_sigma" data-min="0" data-max="9" data-step="0.25" data-value="0" data-label="Blur σ"></div>
+      </div>
+
+      <details class="group thresholds">
+        <summary>Warning thresholds τ</summary>
+        <div class="slider" data-key="tau_clip" data-min="0" data-max="0.1" data-step="0.005" data-value="0.01" data-label="New clipping >" data-fmt="pct"></div>
+        <div class="slider" data-key="tau_over" data-min="1" data-max="3" data-step="0.05" data-value="1.5" data-label="Gradient overshoot >"></div>
+        <div class="slider" data-key="tau_decay" data-min="0" data-max="1" data-step="0.05" data-value="0.5" data-label="Gradient decay >"></div>
+        <div class="slider" data-key="tau_ssim" data-min="0.5" data-max="1" data-step="0.01" data-value="0.9" data-label="SSIM <"></div>
+      </details>
+    </aside>
+
+    <div class="stage">
+      <div class="stage-toolbar">
+        <div class="seg" id="view-mode" role="tablist">
+          <button data-view="compare" class="on">⇆ Before / after</button>
+          <button data-view="heatmap">▣ Heatmap overlay</button>
+          <button data-view="side">▥ Side by side</button>
+        </div>
+        <div class="toolbar-right">
+          <span class="latency" id="edit-latency" title="Server analysis time / total round trip">—</span>
+        </div>
+      </div>
+
+      <div class="viewer card" id="viewer">
+        <div class="view view-compare on" id="compare"></div>
+        <div class="view view-heatmap" id="heatmap-view">
+          <div class="stack" id="heat-stack">
+            <img id="heat-base" alt="Edited image">
+            <img id="heat-top" alt="Degradation heatmap">
+          </div>
+        </div>
+        <div class="view view-side" id="side-view">
+          <figure><img id="side-orig" alt="Original"><figcaption>Original</figcaption></figure>
+          <figure><img id="side-edit" alt="Edited"><figcaption>Edited</figcaption></figure>
+          <figure><img id="side-heat" alt="Heatmap"><figcaption id="side-heat-cap">Heatmap</figcaption></figure>
+        </div>
+        <div class="busy" id="edit-busy"><span></span></div>
+      </div>
+
+      <div class="maprow">
+        <div class="mapchips" id="map-chips"></div>
+        <div class="opacity">
+          <label for="heat-opacity">Opacity</label>
+          <input type="range" id="heat-opacity" min="0" max="1" step="0.01" value="0.8">
+        </div>
+      </div>
+      <div class="legend-bar" id="legend-bar"></div>
+
+      <div class="metrics" id="metrics"></div>
+      <div class="warnings" id="warnings"></div>
+
+      <div class="grid2">
+        <div class="card chart-card"><div class="chart-title">Original histogram <span class="dim" id="hist-o-clip"></span></div><canvas id="hist-o" height="170"></canvas></div>
+        <div class="card chart-card"><div class="chart-title">Edited histogram <span class="dim" id="hist-e-clip"></span></div><canvas id="hist-e" height="170"></canvas></div>
+      </div>
+
+      <div class="card">
+        <div class="chart-title">All degradation maps <span class="dim">— click one to overlay it</span></div>
+        <div class="thumbs" id="map-thumbs"></div>
+      </div>
+
+      <div class="downloads">
+        <button class="btn" id="dl-edited">⬇ Edited image</button>
+        <button class="btn" id="dl-overlay">⬇ Heatmap overlay</button>
+        <button class="btn" id="dl-report">⬇ Metrics report (JSON)</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= GEOMETRY ======================= -->
+  <section class="page" id="page-geometry">
+    <aside class="panel controls">
+      <div class="panel-head"><h2>Transformation</h2><button class="btn ghost sm" id="reset-geo">↺ Reset</button></div>
+      <div class="seg full" id="geo-model">
+        <button data-model="affine" class="on">Affine 2×3</button>
+        <button data-model="homography">Homography 3×3</button>
+      </div>
+      <div class="group">
+        <div class="slider" data-key="angle" data-min="-90" data-max="90" data-step="0.5" data-value="15" data-label="Rotation (°)"></div>
+        <div class="slider" data-key="scale" data-min="0.3" data-max="2" data-step="0.01" data-value="0.85" data-label="Scale"></div>
+      </div>
+      <div class="group" id="affine-controls">
+        <div class="slider" data-key="shear" data-min="-0.5" data-max="0.5" data-step="0.01" data-value="0" data-label="Shear"></div>
+        <div class="slider" data-key="tx" data-min="-200" data-max="200" data-step="1" data-value="0" data-label="Translate x (px)"></div>
+        <div class="slider" data-key="ty" data-min="-200" data-max="200" data-step="1" data-value="0" data-label="Translate y (px)"></div>
+      </div>
+      <div class="group hidden" id="homography-controls">
+        <div class="slider" data-key="tilt_x" data-min="-0.4" data-max="0.4" data-step="0.01" data-value="0.12" data-label="Keystone tilt x"></div>
+        <div class="slider" data-key="tilt_y" data-min="-0.4" data-max="0.4" data-step="0.01" data-value="0.06" data-label="Keystone tilt y"></div>
+      </div>
+      <div class="group">
+        <h3>Zoomed crops</h3>
+        <div class="slider" data-key="zoom" data-min="2" data-max="16" data-step="1" data-value="6" data-label="Magnification ×"></div>
+        <p class="hint">Click or drag on the original image to move the crop.</p>
+      </div>
+    </aside>
+
+    <div class="stage">
+      <div class="grid-geo-top">
+        <div class="card">
+          <div class="chart-title" id="matrix-title">Transformation matrix</div>
+          <div class="matrix" id="matrix"></div>
+          <div class="dim small" id="matrix-note"></div>
+        </div>
+        <div class="card">
+          <div class="chart-title">Round trip T⁻¹(T(I)) <span class="dim" id="valid-area"></span></div>
+          <table class="table" id="geo-table"></table>
+        </div>
+      </div>
+
+      <div class="grid3 geo-images">
+        <figure class="card fig"><div class="lens-wrap" id="lens-wrap"><img id="geo-orig" alt="Original"><div class="lens" id="lens"></div></div><figcaption>Original I — click to choose the crop</figcaption></figure>
+        <figure class="card fig"><img id="geo-warped" alt="Warped"><figcaption>Warped T(I) · <span class="seg mini" id="geo-interp"><button data-i="nearest">nearest</button><button data-i="bilinear" class="on">bilinear</button><button data-i="bicubic">bicubic</button></span></figcaption></figure>
+        <figure class="card fig"><img id="geo-error" alt="Error map"><figcaption>|I − T⁻¹(T(I))| error map</figcaption></figure>
+      </div>
+
+      <div class="card">
+        <div class="chart-title">Interpolation close-up <span class="dim">— nearest-neighbour magnification shows the real pixels</span></div>
+        <div class="zooms" id="zooms"></div>
+      </div>
+
+      <div class="grid2">
+        <div class="card chart-card"><div class="chart-title">Cycle-drift MSE</div><div id="geo-bar-mse"></div></div>
+        <div class="card chart-card"><div class="chart-title">Edge attenuation and high-frequency loss</div><div id="geo-bar-loss"></div></div>
+      </div>
+      <div class="busy" id="geo-busy"><span></span></div>
+    </div>
+  </section>
+
+  <!-- ======================= SWEEP ======================= -->
+  <section class="page wide" id="page-sweep">
+    <div class="card sweep-head">
+      <div>
+        <h2>Live sensitivity sweep</h2>
+        <p class="dim">Runs the six parameter steps of one experimental operation on the current image, exactly as the batch experiment does.</p>
+      </div>
+      <div class="sweep-controls">
+        <div class="seg" id="sweep-op"></div>
+        <button class="btn primary" id="run-sweep">▶ Run sweep</button>
+      </div>
+    </div>
+    <div class="sweep-thumbs" id="sweep-thumbs"></div>
+    <div class="chips" id="sweep-measures"></div>
+    <div class="grid2" id="sweep-charts"></div>
+    <div class="downloads"><button class="btn hidden" id="dl-sweep">⬇ Sweep data (CSV)</button></div>
+  </section>
+
+  <!-- ======================= RESULTS ======================= -->
+  <section class="page wide" id="page-results">
+    <div id="results-empty" class="card empty hidden">
+      <h2>No experiment results yet</h2>
+      <p>Run the batch pipeline in a terminal, then reload this page:</p>
+      <pre>python scripts/download_kodak.py
+python scripts/run_all.py</pre>
+    </div>
+    <div id="results-body" class="hidden">
+      <div class="kpis" id="results-kpis"></div>
+      <div class="seg" id="results-tabs">
+        <button data-t="figures" class="on">Figures</button>
+        <button data-t="tables">Tables</button>
+        <button data-t="explore">Explore trials</button>
+      </div>
+      <div class="rtab" id="rt-figures"></div>
+      <div class="rtab hidden" id="rt-tables"></div>
+      <div class="rtab hidden" id="rt-explore">
+        <div class="card explore-controls">
+          <div class="field"><label>x axis</label><select id="ex-x"></select></div>
+          <div class="field"><label>y axis</label><select id="ex-y"></select></div>
+          <div class="chips" id="ex-ops"></div>
+          <div class="chips" id="ex-sets"></div>
+        </div>
+        <div class="card chart-card"><div class="chart-title" id="ex-title"></div><div id="ex-plot"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= LABEL ======================= -->
+  <section class="page wide" id="page-label">
+    <div id="label-empty" class="card empty hidden">
+      <h2>No dataset found</h2>
+      <p>Put the Kodak images in <code>data/kodak/</code> and your edge-case photos in <code>data/edge_cases/</code>, then reload.</p>
+    </div>
+    <div id="label-body" class="hidden">
+      <div class="card label-head">
+        <div>
+          <h2>Visual labels for ROC / AUC</h2>
+          <p class="dim">Is the edit <b>acceptable</b>, or is it visibly <b>degraded</b>? Labels go to <code>results/labels.csv</code>; <code>make_figures.py</code> uses them for ROC curves, AUC and the best threshold τ.</p>
+        </div>
+        <div class="label-progress">
+          <div class="field"><label for="label-target">Target</label><input type="number" id="label-target" min="20" max="816" step="10" value="120"></div>
+          <div class="progress"><div id="label-bar"></div></div>
+          <span id="label-count" class="small"></span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="trial-meta" id="trial-meta"></div>
+        <div class="label-pair">
+          <figure><img id="label-orig" alt="Original"><figcaption>Original</figcaption></figure>
+          <figure><img id="label-edit" alt="Edited"><figcaption id="label-edit-cap">Edited</figcaption></figure>
+        </div>
+        <div class="label-actions">
+          <button class="btn ok big" id="lb-ok">✓ Acceptable <kbd>A</kbd></button>
+          <button class="btn bad big" id="lb-bad">✕ Degraded <kbd>D</kbd></button>
+          <button class="btn big" id="lb-skip">Skip <kbd>S</kbd></button>
+          <button class="btn ghost big" id="lb-undo">↶ Undo <kbd>U</kbd></button>
+        </div>
+      </div>
+      <div class="card"><div class="chart-title">Labels by operation</div><table class="table" id="label-stats"></table></div>
+    </div>
+  </section>
+
+  <!-- ======================= METHODS ======================= -->
+  <section class="page wide prose" id="page-methods">
+    <div class="card">
+      <h2>Methods</h2>
+      <p class="dim">Every measure below is computed by <code>pixellab_core</code> (Python, OpenCV, NumPy). The same code produces the live dashboard and the paper's batch results.</p>
+      <div class="grid2 methods">
+        <div>
+          <h3>Point transformation and dynamic range</h3>
+          <math display="block"><mrow><msup><mi>I</mi><mo>′</mo></msup><mo>=</mo><mi>α</mi><mi>I</mi><mo>+</mo><mi>β</mi><mo>,</mo><mspace width="0.6em"/><mtext>clipped to [0, 255]</mtext></mrow></math>
+          <p>Dynamic-range loss is the share of pixels clipped to 0 or 255 after the edit that were not clipped before. Pixels already clipped in the original are not counted again, so intentional high-key and low-key scenes do not raise false alarms.</p>
+          <h3>Unsharp masking and haloing</h3>
+          <math display="block"><mrow><msub><mi>I</mi><mtext>sharp</mtext></msub><mo>=</mo><mi>I</mi><mo>+</mo><mi>k</mi><mo>(</mo><mi>I</mi><mo>−</mo><msub><mi>G</mi><mi>σ</mi></msub><mo>∗</mo><mi>I</mi><mo>)</mo></mrow></math>
+          <math display="block"><mrow><mi>R</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><mfrac><mrow><mover><mrow><mo>|</mo><mo>∇</mo><msub><mi>I</mi><mtext>sharp</mtext></msub><mo>|</mo></mrow><mo>‾</mo></mover></mrow><mrow><mover><mrow><mo>|</mo><mo>∇</mo><msub><mi>I</mi><mtext>orig</mtext></msub><mo>|</mo></mrow><mo>‾</mo></mover></mrow></mfrac></mrow></math>
+          <p>Sobel gradients averaged over a 7×7 window. The score is the mean of <i>R</i> over edge pixels (the top 10% of original gradients). The halo map is how far each pixel overshoots the original 5×5 local maximum or minimum.</p>
+          <h3>Detail loss from smoothing</h3>
+          <math display="block"><mrow><mi>D</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo><mn>1</mn><mo>−</mo><mfrac><mover><mrow><mo>|</mo><mo>∇</mo><msub><mi>I</mi><mtext>blur</mtext></msub><msup><mo>|</mo><mn>2</mn></msup></mrow><mo>‾</mo></mover><mover><mrow><mo>|</mo><mo>∇</mo><msub><mi>I</mi><mtext>orig</mtext></msub><msup><mo>|</mo><mn>2</mn></msup></mrow><mo>‾</mo></mover></mfrac></mrow></math>
+        </div>
+        <div>
+          <h3>Geometric transformations</h3>
+          <math display="block"><mrow><msup><mi mathvariant="bold">x</mi><mo>′</mo></msup><mo>=</mo><mi>A</mi><mrow><mo>[</mo><mi mathvariant="bold">x</mi><mo>;</mo><mn>1</mn><mo>]</mo></mrow><mo>,</mo><mspace width="0.4em"/><mi>A</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>2</mn><mo>×</mo><mn>3</mn></mrow></msup><mspace width="1.2em"/><msup><mi mathvariant="bold">x</mi><mo>′</mo></msup><mo>∼</mo><mi>H</mi><mi mathvariant="bold">x</mi><mo>,</mo><mspace width="0.4em"/><mi>H</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>3</mn><mo>×</mo><mn>3</mn></mrow></msup></mrow></math>
+          <math display="block"><mrow><mtext>cycle drift</mtext><mo>=</mo><mtext>MSE</mtext><mo>(</mo><mi>I</mi><mo>,</mo><msup><mi>T</mi><mrow><mo>−</mo><mn>1</mn></mrow></msup><mo>(</mo><mi>T</mi><mo>(</mo><mi>I</mi><mo>)</mo><mo>)</mo><mo>)</mo></mrow></math>
+          <p>Measured only on pixels that stay inside the frame through the whole round trip. Edge attenuation = 1 − (mean edge gradient after / before). High-frequency loss = the drop in spectral energy above 0.25 × Nyquist. Interpolations compared: nearest-neighbour, bilinear, bicubic.</p>
+          <h3>Baselines</h3>
+          <math display="block"><mrow><mtext>Tenengrad</mtext><mo>=</mo><mfrac><mn>1</mn><mi>N</mi></mfrac><mo>∑</mo><mo>(</mo><msubsup><mi>G</mi><mi>x</mi><mn>2</mn></msubsup><mo>+</mo><msubsup><mi>G</mi><mi>y</mi><mn>2</mn></msubsup><mo>)</mo><mspace width="1.2em"/><mtext>LapVar</mtext><mo>=</mo><mtext>Var</mtext><mo>(</mo><msup><mo>∇</mo><mn>2</mn></msup><mi>I</mi><mo>)</mo></mrow></math>
+          <math display="block"><mrow><mtext>SSIM</mtext><mo>=</mo><mfrac><mrow><mo>(</mo><mn>2</mn><msub><mi>μ</mi><mi>x</mi></msub><msub><mi>μ</mi><mi>y</mi></msub><mo>+</mo><msub><mi>C</mi><mn>1</mn></msub><mo>)</mo><mo>(</mo><mn>2</mn><msub><mi>σ</mi><mrow><mi>x</mi><mi>y</mi></mrow></msub><mo>+</mo><msub><mi>C</mi><mn>2</mn></msub><mo>)</mo></mrow><mrow><mo>(</mo><msubsup><mi>μ</mi><mi>x</mi><mn>2</mn></msubsup><mo>+</mo><msubsup><mi>μ</mi><mi>y</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>C</mi><mn>1</mn></msub><mo>)</mo><mo>(</mo><msubsup><mi>σ</mi><mi>x</mi><mn>2</mn></msubsup><mo>+</mo><msubsup><mi>σ</mi><mi>y</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>C</mi><mn>2</mn></msub><mo>)</mo></mrow></mfrac></mrow></math>
+          <p>SSIM uses an 11×11 Gaussian window (σ = 1.5), implemented with OpenCV filters. It matches scikit-image to within 10⁻⁶ and gives a full-resolution index map in about 11 ms at 1080p.</p>
+        </div>
+      </div>
+      <h3>References</h3>
+      <ol class="refs">
+        <li>R. Hartley and A. Zisserman, <i>Multiple View Geometry in Computer Vision</i>, 2nd ed., Cambridge University Press, 2003.</li>
+        <li>R. Szeliski, <i>Computer Vision: Algorithms and Applications</i>, 2nd ed., Springer, 2022.</li>
+        <li>Z. Wang, A. C. Bovik, H. R. Sheikh and E. P. Simoncelli, “Image quality assessment: From error visibility to structural similarity,” <i>IEEE Trans. Image Processing</i>, 13(4), 600–612, 2004.</li>
+        <li>E. Krotkov, “Focusing,” <i>International Journal of Computer Vision</i>, 1(3), 223–237, 1988.</li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<div class="lightbox hidden" id="lightbox"><img alt=""><span class="close">✕</span></div>
+<div class="toast hidden" id="toast"></div>
+<div class="tooltip hidden" id="tooltip"></div>
+
+<script type="module" src="/static/js/main.js"></script>
+</body>
+</html>
