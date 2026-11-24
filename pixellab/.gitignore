@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+data/kodak/*.png
+data/edge_cases/*.jpg
+data/edge_cases/*.jpeg
+data/edge_cases/*.png
+data/edge_cases/*.JPG
+data/edge_cases/*.PNG
